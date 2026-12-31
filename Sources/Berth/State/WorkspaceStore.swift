@@ -5,6 +5,7 @@ import SwiftUI
 
 /// 全局偏好设置键值。
 enum BerthPrefs {
+    static let appearance = "berth.window.appearance"
     static let theme = "berth.terminal.theme"
     static let fontSize = "berth.terminal.fontSize"
     static let fontName = "berth.terminal.fontName"
@@ -25,8 +26,13 @@ final class WorkspaceStore {
     private(set) var hosts: [HostEntry] = []
     private(set) var snippets: [CommandSnippet] = []
     private(set) var tunnels: [PortForwardRule] = []
+    private(set) var managedKeys: [ManagedSSHKey] = []
+    private(set) var discoveredLocalKeys: [DiscoveredLocalKey] = []
+    private(set) var knownHosts: [KnownHostEntry] = []
     private(set) var auditLogs: [ConnectionAuditEntry] = []
+    private(set) var sshConfigImportableCount: Int = 0
 
+    var destination: SidebarDestination = .workbench
     var tabs: [TerminalTabModel] = []
     var activeTabID: UUID?
 
@@ -47,6 +53,7 @@ final class WorkspaceStore {
 
     var pendingPasswordPrompt: PasswordPromptRequest?
     var pendingDangerConfirm: DangerConfirmRequest?
+    var pendingHostKeyAlert: HostKeyMismatchRequest?
     var bannerMessage: String?
 
     init(
@@ -95,7 +102,11 @@ final class WorkspaceStore {
         hosts = (try? database.listHosts()) ?? []
         snippets = (try? database.listSnippets()) ?? []
         tunnels = (try? database.listPortForwards()) ?? []
+        managedKeys = (try? database.listManagedKeys()) ?? []
+        discoveredLocalKeys = SSHKeyManager.discoverLocalKeys()
+        knownHosts = (try? database.listKnownHosts()) ?? []
         auditLogs = (try? database.listAuditLog(limit: 40)) ?? []
+        sshConfigImportableCount = SSHConfigParser.loadDefaultSSHConfig().count
     }
 
     func group(for host: HostEntry) -> HostGroup? {
@@ -123,7 +134,7 @@ final class WorkspaceStore {
 
     // MARK: - 连接与会话管理
 
-    func connectHost(_ host: HostEntry, passwordOverride: String? = nil) {
+    func connectHost(_ host: HostEntry, passwordOverride: String? = nil, trustChangedHostKey: Bool = false) {
         let spec = resolvedSpec(for: host)
         let jumps = resolveJumpChain(for: host)
         let pane = TerminalPaneModel(
@@ -132,6 +143,9 @@ final class WorkspaceStore {
             secretStore: secretStore,
             onRequestPassword: { [weak self] request in
                 self?.pendingPasswordPrompt = request
+            },
+            onHostKeyMismatch: { [weak self] request in
+                self?.pendingHostKeyAlert = request
             },
             onDangerIntercept: { [weak self] request in
                 self?.pendingDangerConfirm = request
@@ -152,7 +166,29 @@ final class WorkspaceStore {
         let tab = TerminalTabModel(title: spec.displayName, environment: spec.environment, initialPane: pane)
         tabs.append(tab)
         activeTabID = tab.id
-        pane.start(passwordOverride: passwordOverride)
+        destination = .workbench
+        pane.start(passwordOverride: passwordOverride, trustChangedHostKey: trustChangedHostKey)
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "berth" else { return }
+        switch url.host?.lowercased() {
+        case "connect":
+            let idText = url.pathComponents.dropFirst().first ?? ""
+            if let uuid = UUID(uuidString: idText),
+               let host = hosts.first(where: { $0.id == uuid }) {
+                connectHost(host)
+            } else {
+                showBanner("未找到对应主机配置")
+            }
+        case "quick":
+            if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let target = components.queryItems?.first(where: { $0.name == "target" })?.value {
+                quickConnect(input: target, password: nil, saveAsHost: false)
+            }
+        default:
+            break
+        }
     }
 
     func quickConnect(input: String, password: String?, saveAsHost: Bool) {
@@ -184,12 +220,14 @@ final class WorkspaceStore {
             database: database,
             secretStore: secretStore,
             onRequestPassword: { _ in },
+            onHostKeyMismatch: { _ in },
             onDangerIntercept: { [weak self] req in self?.pendingDangerConfirm = req },
             onStatusChanged: { _ in }
         )
         let tab = TerminalTabModel(title: "本地终端", environment: .development, initialPane: pane)
         tabs.append(tab)
         activeTabID = tab.id
+        destination = .workbench
     }
 
     func splitActiveTab(orientation: SplitOrientation) {
@@ -206,6 +244,7 @@ final class WorkspaceStore {
                 database: database,
                 secretStore: secretStore,
                 onRequestPassword: { [weak self] req in self?.pendingPasswordPrompt = req },
+                onHostKeyMismatch: { [weak self] req in self?.pendingHostKeyAlert = req },
                 onDangerIntercept: { [weak self] req in self?.pendingDangerConfirm = req },
                 onStatusChanged: { _ in }
             )
@@ -218,6 +257,7 @@ final class WorkspaceStore {
                 database: database,
                 secretStore: secretStore,
                 onRequestPassword: { _ in },
+                onHostKeyMismatch: { _ in },
                 onDangerIntercept: { [weak self] req in self?.pendingDangerConfirm = req },
                 onStatusChanged: { _ in }
             )
@@ -329,6 +369,40 @@ final class WorkspaceStore {
         reloadAll()
     }
 
+    @discardableResult
+    func generateEd25519Key(name: String, comment: String) -> ManagedSSHKey? {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return nil }
+        let pair = SSHKeyManager.generateEd25519(comment: comment.isEmpty ? "berth@mac" : comment)
+        let record = ManagedSSHKey(
+            name: cleanName,
+            algorithm: "Ed25519",
+            publicKey: pair.publicKeyOpenSSH,
+            fingerprint: pair.fingerprint
+        )
+        do {
+            try secretStore.saveSecret(pair.privateKeyOpenSSH, account: record.id.uuidString, kind: .privateKey)
+            _ = try actionEngine.perform(.upsertManagedKey(record))
+            reloadAll()
+            showBanner("已生成 Ed25519 密钥「\(cleanName)」并存入钥匙串")
+            return record
+        } catch {
+            showBanner("生成密钥失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    func deleteManagedKey(_ key: ManagedSSHKey) {
+        try? secretStore.deleteSecret(account: key.id.uuidString, kind: .privateKey)
+        _ = try? actionEngine.perform(.deleteManagedKey(key.id))
+        reloadAll()
+    }
+
+    func deleteKnownHost(_ entry: KnownHostEntry) {
+        try? database.deleteKnownHost(endpoint: entry.endpoint)
+        reloadAll()
+    }
+
     func importSystemSSHConfig() {
         let parsed = SSHConfigParser.loadDefaultSSHConfig()
         guard !parsed.isEmpty else {
@@ -374,4 +448,12 @@ struct DangerConfirmRequest: Identifiable {
     let hostTitle: String
     let match: DangerMatch
     let onConfirm: () -> Void
+}
+
+struct HostKeyMismatchRequest: Identifiable {
+    let id = UUID()
+    let endpoint: String
+    let expectedFingerprint: String
+    let actualFingerprint: String
+    let onTrustNewKey: () -> Void
 }

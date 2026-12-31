@@ -10,6 +10,7 @@ struct InspectorDrawerView: View {
     @State private var previewContent: TextPreviewPayload?
     @State private var pendingSnippetVars: SnippetVariablePayload?
     @State private var newTunnelSheet = false
+    @State private var sftpFilter = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,7 +24,7 @@ struct InspectorDrawerView: View {
             .labelsHidden()
             .padding(10)
 
-            Divider().opacity(0.5)
+            Divider().opacity(0.4)
 
             switch store.activeInspectorSection {
             case .sftp:
@@ -36,7 +37,7 @@ struct InspectorDrawerView: View {
                 monitorPanel
             }
         }
-        .frame(minWidth: 300, idealWidth: 330, maxWidth: 420)
+        .frame(minWidth: 300, idealWidth: 335, maxWidth: 420)
         .background(.ultraThinMaterial)
         .alert("新建远端目录", isPresented: $newFolderPrompt) {
             TextField("目录名称", text: $newFolderName)
@@ -88,6 +89,9 @@ struct InspectorDrawerView: View {
     @ViewBuilder
     private var sftpPanel: some View {
         if let pane = store.activePane, pane.isRemote {
+            let visibleItems = pane.sftpItems.filter {
+                sftpFilter.isEmpty || $0.name.localizedCaseInsensitiveContains(sftpFilter)
+            }
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Button {
@@ -127,63 +131,85 @@ struct InspectorDrawerView: View {
                     .help("上传本地文件到当前远端目录")
                     .controlSize(.small)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("过滤当前目录文件…", text: $sftpFilter)
+                        .textFieldStyle(.plain)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.quaternary.opacity(0.38), in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
 
                 if let err = pane.sftpError {
                     Text(err)
                         .font(.caption)
                         .foregroundStyle(.red)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 12)
                         .padding(.bottom, 6)
                 }
 
-                Divider().opacity(0.4)
+                Divider().opacity(0.35)
 
                 if pane.sftpLoading {
                     ProgressView("加载远端目录…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(pane.sftpItems) { item in
-                        HStack(spacing: 8) {
-                            Image(systemName: item.isDirectory ? "folder.fill" : "doc.text")
-                                .foregroundStyle(item.isDirectory ? .blue : .secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name)
-                                    .font(.callout)
-                                    .lineLimit(1)
-                                Text("\(item.permissionString) · \(ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file))")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVStack(spacing: 6) {
+                            ForEach(visibleItems) { item in
+                                HStack(spacing: 9) {
+                                    Image(systemName: item.isDirectory ? "folder.fill" : "doc.text.fill")
+                                        .foregroundStyle(item.isDirectory ? .blue : .secondary)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name)
+                                            .font(.callout)
+                                            .lineLimit(1)
+                                        Text("\(item.permissionString) · \(ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file))")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    if item.isDirectory {
+                                        Task { await pane.refreshSFTPDirectory(path: item.fullPath) }
+                                    } else {
+                                        openPreview(item: item, pane: pane)
+                                    }
+                                }
+                                .contextMenu {
+                                    if !item.isDirectory {
+                                        Button("预览文本") { openPreview(item: item, pane: pane) }
+                                        Button("下载到本机…") { saveRemoteFile(item: item, pane: pane) }
+                                    } else {
+                                        Button("进入目录") { Task { await pane.refreshSFTPDirectory(path: item.fullPath) } }
+                                    }
+                                    Button("复制远端路径") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(item.fullPath, forType: .string)
+                                    }
+                                    Divider()
+                                    Button("删除", role: .destructive) {
+                                        Task { await pane.deleteSFTPItem(item) }
+                                    }
+                                }
                             }
-                            Spacer()
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            if item.isDirectory {
-                                Task { await pane.refreshSFTPDirectory(path: item.fullPath) }
-                            } else {
-                                openPreview(item: item, pane: pane)
-                            }
-                        }
-                        .contextMenu {
-                            if !item.isDirectory {
-                                Button("预览文本") { openPreview(item: item, pane: pane) }
-                                Button("下载到本机…") { saveRemoteFile(item: item, pane: pane) }
-                            } else {
-                                Button("进入目录") { Task { await pane.refreshSFTPDirectory(path: item.fullPath) } }
-                            }
-                            Button("复制远端路径") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(item.fullPath, forType: .string)
-                            }
-                            Divider()
-                            Button("删除", role: .destructive) {
-                                Task { await pane.deleteSFTPItem(item) }
-                            }
-                        }
+                        .padding(10)
                     }
-                    .listStyle(.plain)
                 }
             }
         } else {
@@ -212,21 +238,24 @@ struct InspectorDrawerView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
 
-                Divider().opacity(0.4)
+                Divider().opacity(0.35)
 
-                List {
-                    if hostTunnels.isEmpty {
-                        Text("暂无自定义转发规则，可点击右上角新建，或从下方探测到的端口一键添加。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Section("已保存规则") {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if hostTunnels.isEmpty {
+                            Text("暂无自定义转发规则，可点击右上角新建，或从下方探测到的端口一键映射。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                        } else {
                             ForEach(hostTunnels) { rule in
                                 let running = pane.activeTunnelIDs.contains(rule.id)
                                 HStack {
                                     Circle()
                                         .fill(running ? Color.green : Color.secondary.opacity(0.4))
-                                        .frame(width: 7, height: 7)
+                                        .frame(width: 8, height: 8)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(rule.name).font(.callout.weight(.medium))
                                         Text("127.0.0.1:\(rule.localPort) → \(rule.targetHost):\(rule.targetPort)")
@@ -237,18 +266,24 @@ struct InspectorDrawerView: View {
                                     Button(running ? "停止" : "启动") {
                                         Task { await pane.togglePortForward(rule) }
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(running ? .orange : .accentColor)
                                     .controlSize(.mini)
                                 }
+                                .padding(10)
+                                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                                 .contextMenu {
                                     Button("删除规则", role: .destructive) { store.deleteTunnel(rule) }
                                 }
                             }
                         }
-                    }
 
-                    if let metrics = pane.serverMetrics, !metrics.listeningPorts.isEmpty {
-                        Section("远端监听端口（一键映射）") {
+                        if let metrics = pane.serverMetrics, !metrics.listeningPorts.isEmpty {
+                            Text("远端监听端口（一键映射）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+
                             ForEach(metrics.listeningPorts) { portInfo in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -271,13 +306,16 @@ struct InspectorDrawerView: View {
                                         store.saveTunnel(rule)
                                         Task { await pane.togglePortForward(rule) }
                                     }
+                                    .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                 }
+                                .padding(10)
+                                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
                     }
+                    .padding(12)
                 }
-                .listStyle(.inset)
             }
         } else {
             ContentUnavailableView("无活动 SSH 会话", systemImage: "point.3.connected.trianglepath.dotted", description: Text("连接主机后可配置本地端口转发 (-L)。"))
@@ -302,40 +340,70 @@ struct InspectorDrawerView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            Divider().opacity(0.4)
+            Divider().opacity(0.35)
 
-            List(store.snippets) { snippet in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(snippet.trigger)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.16), in: Capsule())
-                        Text(snippet.title)
-                            .font(.callout.weight(.medium))
-                        Spacer()
-                    }
-                    Text(snippet.command)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(store.snippets) { snippet in
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 6) {
+                                Text(snippet.trigger)
+                                    .font(.caption2.monospaced().weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(.tint)
+                                Text(snippet.title)
+                                    .font(.callout.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            Text(snippet.command)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .padding(7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+                                .lineLimit(2)
 
-                    HStack(spacing: 8) {
-                        Button("填入") { triggerSnippet(snippet, execute: false) }
-                            .controlSize(.mini)
-                        Button("立即执行") { triggerSnippet(snippet, execute: true) }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.mini)
+                            HStack(spacing: 6) {
+                                Text(snippet.category)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Spacer()
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(snippet.command, forType: .string)
+                                    store.showBanner("已复制命令片段")
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("复制命令")
+
+                                Button("填入") { triggerSnippet(snippet, execute: false) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                Button("执行") { triggerSnippet(snippet, execute: true) }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                            }
+                        }
+                        .padding(11)
+                        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 11))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11)
+                                .strokeBorder(.primary.opacity(0.07), lineWidth: 1)
+                        )
+                        .contextMenu {
+                            Button("编辑…") { store.editingSnippet = snippet }
+                            Button("删除", role: .destructive) { store.deleteSnippet(snippet) }
+                        }
                     }
                 }
-                .padding(.vertical, 4)
-                .contextMenu {
-                    Button("编辑…") { store.editingSnippet = snippet }
-                    Button("删除", role: .destructive) { store.deleteSnippet(snippet) }
-                }
+                .padding(10)
             }
-            .listStyle(.plain)
         }
     }
 
@@ -344,23 +412,23 @@ struct InspectorDrawerView: View {
     @ViewBuilder
     private var monitorPanel: some View {
         if let pane = store.activePane, pane.isRemote {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("轻量主机快照")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Button {
-                        Task { await pane.refreshServerMetrics() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("轻量主机快照")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button {
+                            Task { await pane.refreshServerMetrics() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .controlSize(.small)
+                        .disabled(pane.isProbingMetrics)
                     }
-                    .controlSize(.small)
-                    .disabled(pane.isProbingMetrics)
-                }
 
-                if let metrics = pane.serverMetrics {
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 8) {
+                    if let metrics = pane.serverMetrics {
+                        VStack(alignment: .leading, spacing: 10) {
                             metricRow("主机名", metrics.hostname)
                             metricRow("系统", metrics.osInfo)
                             metricRow("负载", metrics.loadAverage)
@@ -377,19 +445,19 @@ struct InspectorDrawerView: View {
                                 }
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(12)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 11))
+                    } else {
+                        ProgressView("正在通过单条只读命令采集…")
+                            .padding()
                     }
-                } else {
-                    ProgressView("正在通过单条只读命令采集…")
+
+                    Text("零入侵设计：仅通过单次 SSH Exec 读取只读指标，不在服务器安装任何守护进程。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-
-                Text("零入侵设计：仅通过单次 SSH Exec 读取只读指标，不在服务器安装任何守护进程。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
+                .padding(12)
             }
-            .padding(12)
         } else {
             ContentUnavailableView("无活动 SSH 会话", systemImage: "waveform.path.ecg", description: Text("连接远端主机后可查看实时状态快照。"))
         }

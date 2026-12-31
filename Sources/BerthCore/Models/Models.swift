@@ -336,6 +336,64 @@ public enum AgentActivityState: String, Sendable, Codable, Hashable {
     }
 }
 
+/// 钥匙串托管的 SSH 密钥元数据（私钥正文独占存 macOS Keychain）。
+public struct ManagedSSHKey: Sendable, Codable, Identifiable, Hashable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var id: UUID
+    public var name: String
+    public var algorithm: String
+    public var publicKey: String
+    public var fingerprint: String
+    public var createdAt: Date
+    public var metadata: [String: JSONValue]
+
+    public init(
+        schemaVersion: Int = Self.currentSchemaVersion,
+        id: UUID = UUID(),
+        name: String,
+        algorithm: String = "Ed25519",
+        publicKey: String,
+        fingerprint: String,
+        createdAt: Date = Date(),
+        metadata: [String: JSONValue] = [:]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.id = id
+        self.name = name
+        self.algorithm = algorithm
+        self.publicKey = publicKey
+        self.fingerprint = fingerprint
+        self.createdAt = createdAt
+        self.metadata = metadata
+    }
+}
+
+/// 已知主机公钥指纹记录（TOFU 防中间人劫持）。
+public struct KnownHostEntry: Sendable, Codable, Identifiable, Hashable {
+    public var id: String { endpoint }
+    public var endpoint: String
+    public var publicKey: String
+    public var fingerprint: String
+    public var firstSeenAt: Date
+    public var lastSeenAt: Date
+
+    public init(
+        endpoint: String,
+        publicKey: String,
+        fingerprint: String,
+        firstSeenAt: Date = Date(),
+        lastSeenAt: Date = Date()
+    ) {
+        self.endpoint = endpoint
+        self.publicKey = publicKey
+        self.fingerprint = fingerprint
+        self.firstSeenAt = firstSeenAt
+        self.lastSeenAt = lastSeenAt
+    }
+}
+
 /// 导出/导入工作区归档（不含任何 Keychain 密码与私钥）。
 public struct WorkspaceArchive: Sendable, Codable {
     public static let currentSchemaVersion = 1
@@ -346,6 +404,7 @@ public struct WorkspaceArchive: Sendable, Codable {
     public var hosts: [HostEntry]
     public var snippets: [CommandSnippet]
     public var tunnels: [PortForwardRule]
+    public var keys: [ManagedSSHKey]
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -353,7 +412,8 @@ public struct WorkspaceArchive: Sendable, Codable {
         groups: [HostGroup],
         hosts: [HostEntry],
         snippets: [CommandSnippet],
-        tunnels: [PortForwardRule]
+        tunnels: [PortForwardRule],
+        keys: [ManagedSSHKey] = []
     ) {
         self.schemaVersion = schemaVersion
         self.exportedAt = exportedAt
@@ -361,5 +421,6 @@ public struct WorkspaceArchive: Sendable, Codable {
         self.hosts = hosts
         self.snippets = snippets
         self.tunnels = tunnels
+        self.keys = keys
     }
 }

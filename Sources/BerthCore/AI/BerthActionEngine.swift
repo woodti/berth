@@ -10,6 +10,8 @@ public enum BerthAction: Sendable, Codable {
     case deleteSnippet(UUID)
     case upsertPortForward(PortForwardRule)
     case deletePortForward(UUID)
+    case upsertManagedKey(ManagedSSHKey)
+    case deleteManagedKey(UUID)
 }
 
 public struct BerthActionReceipt: Sendable {
@@ -161,6 +163,18 @@ public final class BerthActionEngine: @unchecked Sendable {
             try database.deletePortForward(id: id)
             let inverse: [BerthAction] = previous.map { [.upsertPortForward($0)] } ?? []
             return BerthActionReceipt(summary: "删除端口转发", undoActions: inverse)
+
+        case .upsertManagedKey(let key):
+            let previous = try database.listManagedKeys().first(where: { $0.id == key.id })
+            try database.upsertManagedKey(key)
+            let inverse: [BerthAction] = previous.map { [.upsertManagedKey($0)] } ?? [.deleteManagedKey(key.id)]
+            return BerthActionReceipt(summary: "保存密钥「\(key.name)」", undoActions: inverse)
+
+        case .deleteManagedKey(let id):
+            let previous = try database.listManagedKeys().first(where: { $0.id == id })
+            try database.deleteManagedKey(id: id)
+            let inverse: [BerthAction] = previous.map { [.upsertManagedKey($0)] } ?? []
+            return BerthActionReceipt(summary: "删除密钥", undoActions: inverse)
         }
     }
 }

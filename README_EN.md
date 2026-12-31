@@ -10,7 +10,10 @@
 **Berth** is an open-source, native macOS SSH manager built with Swift 6, SwiftUI, AppKit, [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm), and [Citadel](https://github.com/orlandos-nl/Citadel) (`swift-nio-ssh`). No Electron, no mandatory cloud lock-in, local-first by design.
 
 <div align="center">
-  <img src="docs/screenshot.png" alt="Berth macOS App Screenshot" width="900" />
+  <img src="docs/dashboard.png" alt="Berth Hosts Dashboard" width="900" />
+  <br /><br />
+  <img src="docs/screenshot-dark.png" alt="Berth Dark Mode Tokyo Night" width="445" />
+  <img src="docs/screenshot.png" alt="Berth Light Mode Adaptive Catppuccin Latte" width="445" />
 </div>
 
 ## Features

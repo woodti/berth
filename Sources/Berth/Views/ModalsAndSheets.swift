@@ -239,8 +239,10 @@ struct HostEditorSheet: View {
     @State private var hostname = ""
     @State private var portText = ""
     @State private var username = ""
+    @State private var smartPaste = ""
     @State private var selectedGroupID: UUID?
     @State private var authMethod: AuthMethod = .agent
+    @State private var selectedCredentialID: UUID?
     @State private var privateKeyPath = "~/.ssh/id_ed25519"
     @State private var privateKeyContent = ""
     @State private var password = ""
@@ -250,18 +252,38 @@ struct HostEditorSheet: View {
     @State private var persistTmux = false
     @State private var startupCommand = ""
     @State private var tagsText = ""
+    @State private var probeResultText: String?
+    @State private var probeSuccess: Bool?
+    @State private var isProbing = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(initialHost == nil ? "新建 SSH 主机" : "编辑主机").font(.headline)
                 Spacer()
+                if initialHost == nil {
+                    Text("支持粘贴 ssh user@host -p 2222 自动填写")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding()
 
             Divider()
 
             Form {
+                if initialHost == nil {
+                    Section("智能识别") {
+                        HStack(spacing: 8) {
+                            TextField("粘贴如：ssh -p 2222 deploy@10.0.1.5", text: $smartPaste)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { applySmartPaste() }
+                            Button("识别填入") { applySmartPaste() }
+                                .disabled(smartPaste.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
+                }
+
                 Section("基本连接") {
                     TextField("显示名称", text: $name)
                     TextField("主机地址 / IP", text: $hostname)
@@ -289,9 +311,33 @@ struct HostEditorSheet: View {
                     if authMethod == .privateKeyFile {
                         TextField("私钥文件路径", text: $privateKeyPath)
                     } else if authMethod == .keychainKey {
-                        TextEditor(text: $privateKeyContent)
-                            .font(.caption.monospaced())
-                            .frame(height: 80)
+                        HStack {
+                            if !store.managedKeys.isEmpty {
+                                Picker("选择钥匙串密钥", selection: $selectedCredentialID) {
+                                    Text("使用下方粘贴私钥").tag(UUID?.none)
+                                    ForEach(store.managedKeys) { key in
+                                        Text("\(key.name) (\(key.algorithm))").tag(UUID?.some(key.id))
+                                    }
+                                }
+                            } else {
+                                Text("暂无钥匙串托管密钥")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            Button("生成新 Ed25519") {
+                                let label = name.isEmpty ? (hostname.isEmpty ? "新建密钥" : hostname) : name
+                                if let created = store.generateEd25519Key(name: "\(label)-key", comment: "\(username.isEmpty ? NSUserName() : username)@berth") {
+                                    selectedCredentialID = created.id
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                        if selectedCredentialID == nil {
+                            TextEditor(text: $privateKeyContent)
+                                .font(.caption.monospaced())
+                                .frame(height: 80)
+                        }
                     }
                     if authMethod == .password {
                         SecureField("连接密码（留空保留原钥匙串密码）", text: $password)
@@ -318,6 +364,19 @@ struct HostEditorSheet: View {
             Divider()
 
             HStack {
+                Button {
+                    testReachability()
+                } label: {
+                    Label(isProbing ? "探测中…" : "测试连通性", systemImage: "waveform.path")
+                }
+                .disabled(hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isProbing)
+
+                if let probeResultText {
+                    Text(probeResultText)
+                        .font(.caption)
+                        .foregroundStyle(probeSuccess == true ? .green : .red)
+                }
+
                 Spacer()
                 Button("取消") { dismiss() }
                 Button("保存") {
@@ -335,6 +394,7 @@ struct HostEditorSheet: View {
                         username: username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : username.trimmingCharacters(in: .whitespacesAndNewlines),
                         authMethod: authMethod,
                         privateKeyPath: authMethod == .privateKeyFile ? privateKeyPath : nil,
+                        credentialID: authMethod == .keychainKey ? selectedCredentialID : nil,
                         jumpHostID: jumpHostID,
                         environment: environment,
                         tags: tags,
@@ -366,12 +426,42 @@ struct HostEditorSheet: View {
             username = h.username ?? ""
             selectedGroupID = h.groupID
             authMethod = h.authMethod ?? .agent
+            selectedCredentialID = h.credentialID
             privateKeyPath = h.privateKeyPath ?? "~/.ssh/id_ed25519"
             environment = h.environment
             jumpHostID = h.jumpHostID
             persistTmux = h.persistTmuxSession
             startupCommand = h.startupCommand ?? ""
             tagsText = h.tags.joined(separator: ", ")
+        }
+    }
+
+    private func applySmartPaste() {
+        guard let parsed = SSHConfigParser.parseQuickConnect(smartPaste) else { return }
+        username = parsed.username
+        hostname = parsed.hostname
+        portText = "\(parsed.port)"
+        if name.isEmpty {
+            name = parsed.hostname
+        }
+    }
+
+    private func testReachability() {
+        let hostStr = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 22
+        isProbing = true
+        probeResultText = nil
+        Task {
+            let res = await SSHReachabilityTester.probeTCP(host: hostStr, port: port)
+            isProbing = false
+            switch res {
+            case .success(let ms):
+                probeSuccess = true
+                probeResultText = "✓ TCP 连通 (\(ms) ms)"
+            case .failure(let err):
+                probeSuccess = false
+                probeResultText = "✗ \(err.localizedDescription)"
+            }
         }
     }
 }
@@ -572,5 +662,51 @@ struct DangerConfirmSheet: View {
         }
         .padding(18)
         .frame(width: 460)
+    }
+}
+
+struct HostKeyChangeConfirmSheet: View {
+    let request: HostKeyMismatchRequest
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "shield.lefthalf.filled.trianglebadge.exclamationmark")
+                    .font(.title2)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("主机公钥指纹已变更").font(.headline)
+                    Text(request.endpoint).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+            }
+
+            Text("远端服务器的 SSH 公钥指纹与之前记录不一致，可能是服务器重装或存在中间人风险。确认安全后可信任新指纹继续连接。")
+                .font(.callout)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("原指纹：\(request.expectedFingerprint)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                Text("新指纹：\(request.actualFingerprint)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.orange)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+
+            HStack {
+                Spacer()
+                Button("断开取消") { dismiss() }
+                Button("信任新指纹并连接") {
+                    request.onTrustNewKey()
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(18)
+        .frame(width: 480)
     }
 }

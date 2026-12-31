@@ -6,6 +6,35 @@ struct HostSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // 顶部功能模块导航（工作台 / 密钥库 / 隧道 / 片段库）
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(SidebarDestination.allCases) { item in
+                    let selected = store.destination == item
+                    Button {
+                        store.destination = item
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.systemImage)
+                                .font(.caption.weight(.semibold))
+                            Text(item.title)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.04),
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
             // 搜索框与环境筛选
             VStack(spacing: 8) {
                 HStack(spacing: 6) {
@@ -24,11 +53,11 @@ struct HostSidebarView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.vertical, 6.5)
+                .background(.quaternary.opacity(0.42), in: RoundedRectangle(cornerRadius: 8))
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         filterPill(title: "全部", env: nil)
                         ForEach(HostEnvironment.allCases) { env in
                             filterPill(title: env.displayName, env: env)
@@ -37,10 +66,9 @@ struct HostSidebarView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 10)
             .padding(.bottom, 8)
 
-            Divider().opacity(0.5)
+            Divider().opacity(0.4)
 
             List {
                 if store.hosts.isEmpty && store.groups.isEmpty {
@@ -48,19 +76,19 @@ struct HostSidebarView: View {
                         Image(systemName: "server.rack")
                             .font(.title2)
                             .foregroundStyle(.secondary)
-                        Text("暂无主机")
+                        Text("暂无主机书签")
                             .font(.callout.weight(.medium))
-                        Text("点击下方「新建主机」或导入 ~/.ssh/config")
+                        Text("可从 ~/.ssh/config 导入或新建主机")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
+                    .padding(.vertical, 28)
                     .listRowSeparator(.hidden)
                 }
 
-                if pinnedHosts.isEmpty == false {
+                if !pinnedHosts.isEmpty {
                     Section("置顶停泊") {
                         ForEach(pinnedHosts) { host in
                             HostRowView(host: host, store: store)
@@ -76,13 +104,18 @@ struct HostSidebarView: View {
                                 HostRowView(host: host, store: store)
                             }
                         } header: {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Label(group.name, systemImage: group.iconName)
+                                Text("\(groupHosts.count)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
                                 Spacer()
                                 if let user = group.defaultUsername, !user.isEmpty {
                                     Text("默认 \(user)")
                                         .font(.caption2)
                                         .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                        .padding(.trailing, 4)
                                 }
                             }
                             .contextMenu {
@@ -108,7 +141,7 @@ struct HostSidebarView: View {
             }
             .listStyle(.sidebar)
 
-            Divider().opacity(0.5)
+            Divider().opacity(0.4)
 
             // 底部快捷操作栏
             HStack(spacing: 8) {
@@ -163,12 +196,12 @@ struct HostSidebarView: View {
                         .frame(width: 6, height: 6)
                 }
                 Text(title)
-                    .font(.caption)
+                    .font(.caption2.weight(selected ? .semibold : .regular))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10),
+                selected ? Color.accentColor.opacity(0.20) : Color.secondary.opacity(0.10),
                 in: Capsule()
             )
             .foregroundStyle(selected ? Color.accentColor : Color.secondary)
@@ -180,6 +213,7 @@ struct HostSidebarView: View {
 private struct HostRowView: View {
     let host: HostEntry
     @Bindable var store: WorkspaceStore
+    @State private var isHovering = false
 
     var body: some View {
         let spec = store.resolvedSpec(for: host)
@@ -201,13 +235,28 @@ private struct HostRowView: View {
                     }
                 }
                 Text("\(spec.username)@\(spec.hostname):\(spec.port)")
-                    .font(.caption.monospaced())
+                    .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
+
+            Spacer(minLength: 4)
+
+            if isHovering {
+                Button {
+                    store.connectHost(host)
+                } label: {
+                    Image(systemName: "play.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.tint)
+                }
+                .buttonStyle(.plain)
+                .help("连接 \(spec.displayName)")
+            }
         }
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
         .onTapGesture(count: 2) {
             store.connectHost(host)
         }

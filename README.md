@@ -21,7 +21,10 @@
 **Berth（泊斯终端）** 是一款遵循 macOS Liquid Glass 设计语言、零 Electron 臃肿、零强制云订阅的开源远程连接与终端工具。吸收 Termius 的组织力、Royal TSX 的凭据继承、Core Shell 的系统原生感与 `tty7` 的 Agent/CLI 理念，为苹果生态开发者提供极致顺手的 SSH / SFTP / 端口转发 / 命令行体验。
 
 <div align="center">
-  <img src="docs/screenshot.png" alt="Berth 泊斯终端实机界面" width="900" />
+  <img src="docs/dashboard.png" alt="Berth 泊斯终端控制台总览" width="900" />
+  <br /><br />
+  <img src="docs/screenshot-dark.png" alt="Berth 深色模式 Tokyo Night 终端与片段抽屉" width="445" />
+  <img src="docs/screenshot.png" alt="Berth 浅色模式自适应 Catppuccin Latte 终端" width="445" />
 </div>
 
 ## 为什么选择 Berth？

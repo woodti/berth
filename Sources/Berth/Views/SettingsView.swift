@@ -7,7 +7,8 @@ struct SettingsView: View {
     var store: WorkspaceStore
     private let updater = AppUpdater.shared
 
-    @AppStorage(BerthPrefs.theme) private var themeRaw = TerminalThemeOption.berthAbyss.rawValue
+    @AppStorage(BerthPrefs.appearance) private var appearanceRaw = WindowAppearanceOption.system.rawValue
+    @AppStorage(BerthPrefs.theme) private var themeRaw = TerminalThemeOption.adaptive.rawValue
     @AppStorage(BerthPrefs.fontSize) private var fontSize = 13.5
     @AppStorage(BerthPrefs.autocompleteEnabled) private var autocompleteEnabled = true
     @AppStorage(BerthPrefs.tabAcceptsCompletion) private var tabAcceptsCompletion = false
@@ -65,10 +66,20 @@ struct SettingsView: View {
 
     private var terminalAndCompletionTab: some View {
         Form {
-            Section("外观") {
+            Section("外观与配色") {
+                Picker("工作台外观", selection: $appearanceRaw) {
+                    ForEach(WindowAppearanceOption.allCases) { mode in
+                        Text(mode.displayName).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 Picker("终端配色主题", selection: $themeRaw) {
                     ForEach(TerminalThemeOption.allCases) { item in
-                        Text(item.displayName).tag(item.rawValue)
+                        HStack {
+                            Text(item.displayName)
+                        }
+                        .tag(item.rawValue)
                     }
                 }
                 Stepper(

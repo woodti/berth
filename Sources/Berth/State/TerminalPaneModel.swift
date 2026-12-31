@@ -14,6 +14,7 @@ final class TerminalPaneModel: Identifiable {
     @ObservationIgnored private let database: BerthDatabase
     @ObservationIgnored private let secretStore: SecretStoring
     @ObservationIgnored private let onRequestPassword: (PasswordPromptRequest) -> Void
+    @ObservationIgnored private let onHostKeyMismatch: (HostKeyMismatchRequest) -> Void
     @ObservationIgnored private let onDangerIntercept: (DangerConfirmRequest) -> Void
     @ObservationIgnored private let onStatusChanged: (SessionStatus) -> Void
 
@@ -24,10 +25,11 @@ final class TerminalPaneModel: Identifiable {
     @ObservationIgnored private var inputTracker = CompletionInputTracker()
     @ObservationIgnored private var remotePathCache: [String: (timestamp: Date, items: [String])] = [:]
     @ObservationIgnored private var activeTunnelHandles: [UUID: LocalPortForwardHandle] = [:]
-    @ObservationIgnored private var cols = 100
-    @ObservationIgnored private var rows = 30
-    @ObservationIgnored private var lastThemeRaw: String = ""
+    @ObservationIgnored private var lastThemeID: String = ""
     @ObservationIgnored private var lastFontSignature: String = ""
+
+    private(set) var cols = 100
+    private(set) var rows = 30
 
     @ObservationIgnored weak var terminalView: TerminalView?
     @ObservationIgnored weak var localProcessView: LocalProcessTerminalView?
@@ -48,11 +50,17 @@ final class TerminalPaneModel: Identifiable {
     private(set) var isProbingMetrics: Bool = false
     private(set) var activeTunnelIDs: Set<UUID> = []
 
+    // 终端内容搜索状态 (⌘F)
+    var isSearchVisible: Bool = false
+    var searchQuery: String = ""
+    private(set) var searchMatchSummary: (index: Int, total: Int) = (0, 0)
+
     init(
         kind: PaneKind,
         database: BerthDatabase,
         secretStore: SecretStoring,
         onRequestPassword: @escaping (PasswordPromptRequest) -> Void,
+        onHostKeyMismatch: @escaping (HostKeyMismatchRequest) -> Void,
         onDangerIntercept: @escaping (DangerConfirmRequest) -> Void,
         onStatusChanged: @escaping (SessionStatus) -> Void
     ) {
@@ -60,6 +68,7 @@ final class TerminalPaneModel: Identifiable {
         self.database = database
         self.secretStore = secretStore
         self.onRequestPassword = onRequestPassword
+        self.onHostKeyMismatch = onHostKeyMismatch
         self.onDangerIntercept = onDangerIntercept
         self.onStatusChanged = onStatusChanged
 
@@ -101,7 +110,7 @@ final class TerminalPaneModel: Identifiable {
         }
     }
 
-    func start(passwordOverride: String? = nil) {
+    func start(passwordOverride: String? = nil, trustChangedHostKey: Bool = false) {
         guard case .remote(let host, let spec, let jumps) = kind else {
             status = .localReady
             return
@@ -117,7 +126,9 @@ final class TerminalPaneModel: Identifiable {
                     spec: spec,
                     jumpSpecs: jumps,
                     secretStore: secretStore,
-                    passwordOverride: passwordOverride
+                    database: database,
+                    passwordOverride: passwordOverride,
+                    trustChangedHostKey: trustChangedHostKey
                 )
                 guard !Task.isCancelled else {
                     await conn.close()
@@ -167,6 +178,15 @@ final class TerminalPaneModel: Identifiable {
 
                     if case BerthSSHError.missingCredential = error {
                         self.promptPasswordAndReconnect()
+                    } else if case BerthSSHError.hostKeyChanged(let endpoint, let expected, let actual, _) = error {
+                        self.onHostKeyMismatch(HostKeyMismatchRequest(
+                            endpoint: endpoint,
+                            expectedFingerprint: expected,
+                            actualFingerprint: actual,
+                            onTrustNewKey: { [weak self] in
+                                self?.start(passwordOverride: passwordOverride, trustChangedHostKey: true)
+                            }
+                        ))
                     }
                 }
             }
@@ -316,13 +336,17 @@ final class TerminalPaneModel: Identifiable {
         }
     }
 
-    func updateAppearanceIfNeeded(theme: TerminalThemeOption, font: NSFont) {
+    func updateAppearanceIfNeeded(palette: ResolvedTerminalPalette, font: NSFont) {
         guard let tv = terminalView else { return }
         let fontSig = "\(font.fontName):\(font.pointSize)"
-        if lastThemeRaw != theme.rawValue {
-            lastThemeRaw = theme.rawValue
-            tv.nativeBackgroundColor = theme.backgroundColor
-            tv.nativeForegroundColor = theme.foregroundColor
+        if lastThemeID != palette.id {
+            lastThemeID = palette.id
+            tv.ansi256PaletteStrategy = .base16Lab
+            tv.installColors(palette.ansi16)
+            tv.nativeBackgroundColor = palette.background
+            tv.nativeForegroundColor = palette.foreground
+            tv.caretColor = palette.caret
+            tv.selectedTextBackgroundColor = palette.selection
         }
         if lastFontSignature != fontSig {
             lastFontSignature = fontSig
@@ -407,6 +431,37 @@ final class TerminalPaneModel: Identifiable {
         isCompletionVisible = false
         completionCandidates = []
         selectedCompletionIndex = 0
+    }
+
+    // MARK: - 终端搜索 (⌘F) 与日志导出 (⌘⇧S)
+
+    func findNext() {
+        guard let tv = terminalView, !searchQuery.isEmpty else {
+            searchMatchSummary = (0, 0)
+            return
+        }
+        _ = tv.findNext(searchQuery)
+        searchMatchSummary = tv.searchMatchSummary(searchQuery)
+    }
+
+    func findPrevious() {
+        guard let tv = terminalView, !searchQuery.isEmpty else {
+            searchMatchSummary = (0, 0)
+            return
+        }
+        _ = tv.findPrevious(searchQuery)
+        searchMatchSummary = tv.searchMatchSummary(searchQuery)
+    }
+
+    func closeSearch() {
+        isSearchVisible = false
+        searchQuery = ""
+        searchMatchSummary = (0, 0)
+        terminalView?.clearSearch()
+    }
+
+    func exportTerminalLogData() -> Data? {
+        terminalView?.getBufferAsData(kind: .normal, encoding: .utf8)
     }
 
     // MARK: - SFTP 与端口转发

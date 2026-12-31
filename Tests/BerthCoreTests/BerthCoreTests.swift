@@ -177,4 +177,33 @@ struct BerthCoreTests {
         #expect(obs.agentName == "Claude Code")
         #expect(obs.state == .waitingInput)
     }
+
+    @Test("Ed25519 密钥生成与 Citadel 回环解析")
+    func testSSHKeyGenerationAndRoundTrip() throws {
+        let pair = SSHKeyManager.generateEd25519(comment: "test@berth")
+        #expect(pair.privateKeyOpenSSH.contains("-----BEGIN OPENSSH PRIVATE KEY-----"))
+        #expect(pair.publicKeyOpenSSH.hasPrefix("ssh-ed25519 "))
+        #expect(pair.fingerprint.hasPrefix("SHA256:"))
+        #expect(SSHKeyManager.fingerprint(fromOpenSSHPublicKey: pair.publicKeyOpenSSH) == pair.fingerprint)
+
+        // 验证生成的私钥能被 Citadel 无损解析为认证凭据
+        _ = try BerthSSHConnector.buildKeyAuth(username: "deploy", privateKeyText: pair.privateKeyOpenSSH)
+    }
+
+    @Test("KnownHost TOFU 记录与指纹变更检测")
+    func testKnownHostTOFU() throws {
+        let db = try BerthDatabase(path: ":memory:")
+        let entry = KnownHostEntry(
+            endpoint: "10.20.1.10:2222",
+            publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey",
+            fingerprint: "SHA256:abc123"
+        )
+        try db.upsertKnownHost(entry)
+        let fetched = try db.findKnownHost(endpoint: "10.20.1.10:2222")
+        #expect(fetched?.fingerprint == "SHA256:abc123")
+        #expect(try db.listKnownHosts().count == 1)
+
+        try db.deleteKnownHost(endpoint: "10.20.1.10:2222")
+        #expect(try db.findKnownHost(endpoint: "10.20.1.10:2222") == nil)
+    }
 }

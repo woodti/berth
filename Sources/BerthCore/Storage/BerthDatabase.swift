@@ -140,6 +140,15 @@ public final class BerthDatabase: @unchecked Sendable {
                 host_id TEXT NOT NULL,
                 payload TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ssh_keys (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS known_hosts (
+                endpoint TEXT PRIMARY KEY,
+                payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS command_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 host_id TEXT NOT NULL DEFAULT '',
@@ -334,6 +343,54 @@ public final class BerthDatabase: @unchecked Sendable {
         }
     }
 
+    // MARK: - Managed SSH Keys
+
+    public func listManagedKeys() throws -> [ManagedSSHKey] {
+        try queryPayloads("SELECT payload FROM ssh_keys ORDER BY rowid DESC;")
+    }
+
+    public func upsertManagedKey(_ key: ManagedSSHKey) throws {
+        let json = try encodeJSON(key)
+        try lock.withLock {
+            try execute(
+                "INSERT OR REPLACE INTO ssh_keys (id, name, payload) VALUES (?, ?, ?);",
+                bindings: [.text(key.id.uuidString), .text(key.name), .text(json)]
+            )
+        }
+    }
+
+    public func deleteManagedKey(id: UUID) throws {
+        try lock.withLock {
+            try execute("DELETE FROM ssh_keys WHERE id = ?;", bindings: [.text(id.uuidString)])
+        }
+    }
+
+    // MARK: - Known Hosts (TOFU)
+
+    public func listKnownHosts() throws -> [KnownHostEntry] {
+        try queryPayloads("SELECT payload FROM known_hosts ORDER BY endpoint COLLATE NOCASE ASC;")
+    }
+
+    public func findKnownHost(endpoint: String) throws -> KnownHostEntry? {
+        try queryPayloads("SELECT payload FROM known_hosts WHERE endpoint = ? LIMIT 1;", bindings: [.text(endpoint)]).first
+    }
+
+    public func upsertKnownHost(_ entry: KnownHostEntry) throws {
+        let json = try encodeJSON(entry)
+        try lock.withLock {
+            try execute(
+                "INSERT OR REPLACE INTO known_hosts (endpoint, payload) VALUES (?, ?);",
+                bindings: [.text(entry.endpoint), .text(json)]
+            )
+        }
+    }
+
+    public func deleteKnownHost(endpoint: String) throws {
+        try lock.withLock {
+            try execute("DELETE FROM known_hosts WHERE endpoint = ?;", bindings: [.text(endpoint)])
+        }
+    }
+
     // MARK: - Command History
 
     public func recordCommand(_ rawCommand: String, hostID: UUID?, at date: Date = Date()) throws {
@@ -450,7 +507,8 @@ public final class BerthDatabase: @unchecked Sendable {
             groups: try listGroups(),
             hosts: try listHosts(),
             snippets: try listSnippets(),
-            tunnels: try listPortForwards()
+            tunnels: try listPortForwards(),
+            keys: try listManagedKeys()
         )
     }
 
@@ -459,6 +517,7 @@ public final class BerthDatabase: @unchecked Sendable {
         for host in archive.hosts { try upsertHost(host) }
         for snippet in archive.snippets { try upsertSnippet(snippet) }
         for tunnel in archive.tunnels { try upsertPortForward(tunnel) }
+        for key in archive.keys { try upsertManagedKey(key) }
     }
 
     // MARK: - SQLite Helpers

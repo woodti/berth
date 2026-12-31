@@ -2,39 +2,29 @@ import BerthCore
 import Foundation
 import SwiftUI
 
-/// 终端主题配色。
-enum TerminalThemeOption: String, CaseIterable, Identifiable {
-    case berthAbyss = "berth-abyss"
-    case midnightSlate = "midnight-slate"
-    case solarizedDark = "solarized-dark"
-    case systemPaper = "system-paper"
+enum SidebarDestination: String, CaseIterable, Identifiable {
+    case workbench
+    case keys
+    case tunnels
+    case snippets
 
     var id: String { rawValue }
 
-    var displayName: String {
+    var title: String {
         switch self {
-        case .berthAbyss: "深海港湾（默认）"
-        case .midnightSlate: "静谧石板"
-        case .solarizedDark: "Solarized Dark"
-        case .systemPaper: "浅色暖纸"
+        case .workbench: "工作台"
+        case .keys: "密钥库"
+        case .tunnels: "隧道"
+        case .snippets: "片段库"
         }
     }
 
-    var backgroundColor: NSColor {
+    var systemImage: String {
         switch self {
-        case .berthAbyss: NSColor(calibratedRed: 0.06, green: 0.09, blue: 0.15, alpha: 0.94)
-        case .midnightSlate: NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.95)
-        case .solarizedDark: NSColor(calibratedRed: 0.00, green: 0.17, blue: 0.21, alpha: 0.96)
-        case .systemPaper: NSColor(calibratedRed: 0.98, green: 0.97, blue: 0.95, alpha: 0.98)
-        }
-    }
-
-    var foregroundColor: NSColor {
-        switch self {
-        case .berthAbyss: NSColor(calibratedRed: 0.90, green: 0.94, blue: 0.99, alpha: 1.0)
-        case .midnightSlate: NSColor(calibratedRed: 0.91, green: 0.92, blue: 0.95, alpha: 1.0)
-        case .solarizedDark: NSColor(calibratedRed: 0.51, green: 0.58, blue: 0.59, alpha: 1.0)
-        case .systemPaper: NSColor(calibratedRed: 0.13, green: 0.15, blue: 0.18, alpha: 1.0)
+        case .workbench: "terminal"
+        case .keys: "key.fill"
+        case .tunnels: "point.3.connected.trianglepath.dotted"
+        case .snippets: "text.badge.star"
         }
     }
 }
@@ -83,6 +73,15 @@ enum SessionStatus: Equatable {
         case .connecting, .disconnected: false
         }
     }
+
+    var label: String {
+        switch self {
+        case .connecting: "正在连接"
+        case .connected: "SSH 已连接"
+        case .disconnected: "连接已断开"
+        case .localReady: "本地 Shell"
+        }
+    }
 }
 
 enum PaneKind {
@@ -90,7 +89,7 @@ enum PaneKind {
     case localShell
 }
 
-/// 终端标签页，支持 1~2 个分屏或更多嵌套分屏列表，并支持广播输入与状态监控。
+/// 终端标签页，支持多分屏、广播输入与 Agent 状态汇总。
 @MainActor @Observable
 final class TerminalTabModel: Identifiable {
     let id = UUID()

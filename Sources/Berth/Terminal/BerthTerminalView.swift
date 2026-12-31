@@ -41,7 +41,7 @@ private func handleCompletionKey(_ event: NSEvent, pane: TerminalPaneModel) -> B
 struct BerthTerminalRepresentable: NSViewRepresentable {
     var pane: TerminalPaneModel
     var isActivePane: Bool
-    var theme: TerminalThemeOption
+    var palette: ResolvedTerminalPalette
     var fontSize: Double
     var fontName: String
     var onFocusPane: () -> Void
@@ -52,17 +52,21 @@ struct BerthTerminalRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        let initialFrame = CGRect(x: 10, y: 8, width: 760, height: 500)
+        let initialFrame = CGRect(x: 12, y: 10, width: 760, height: 500)
         let container = TerminalHostContainerView(pane: pane, onMouseDown: onFocusPane)
-        container.frame = CGRect(x: 0, y: 0, width: 780, height: 516)
-        container.updateBackground(theme.backgroundColor)
+        container.frame = CGRect(x: 0, y: 0, width: 784, height: 520)
+        container.updateBackground(palette.background)
         let font = resolvedFont()
 
         if case .localShell = pane.kind {
             let localView = LocalProcessTerminalView(frame: initialFrame)
             localView.font = font
-            localView.nativeBackgroundColor = theme.backgroundColor
-            localView.nativeForegroundColor = theme.foregroundColor
+            localView.ansi256PaletteStrategy = .base16Lab
+            localView.installColors(palette.ansi16)
+            localView.nativeBackgroundColor = palette.background
+            localView.nativeForegroundColor = palette.foreground
+            localView.caretColor = palette.caret
+            localView.selectedTextBackgroundColor = palette.selection
             localView.terminalDelegate = context.coordinator
 
             let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
@@ -74,8 +78,12 @@ struct BerthTerminalRepresentable: NSViewRepresentable {
         } else {
             let remoteView = TerminalView(frame: initialFrame)
             remoteView.font = font
-            remoteView.nativeBackgroundColor = theme.backgroundColor
-            remoteView.nativeForegroundColor = theme.foregroundColor
+            remoteView.ansi256PaletteStrategy = .base16Lab
+            remoteView.installColors(palette.ansi16)
+            remoteView.nativeBackgroundColor = palette.background
+            remoteView.nativeForegroundColor = palette.foreground
+            remoteView.caretColor = palette.caret
+            remoteView.selectedTextBackgroundColor = palette.selection
             remoteView.terminalDelegate = context.coordinator
 
             container.embed(remoteView)
@@ -87,8 +95,8 @@ struct BerthTerminalRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.pane = pane
         context.coordinator.onBroadcastBytes = onBroadcastBytes
-        (nsView as? TerminalHostContainerView)?.updateBackground(theme.backgroundColor)
-        pane.updateAppearanceIfNeeded(theme: theme, font: resolvedFont())
+        (nsView as? TerminalHostContainerView)?.updateBackground(palette.background)
+        pane.updateAppearanceIfNeeded(palette: palette, font: resolvedFont())
 
         if isActivePane,
            let tv = pane.terminalView,
@@ -190,7 +198,7 @@ private final class TerminalHostContainerView: NSView {
     private let onMouseDown: () -> Void
     private var keyMonitor: Any?
     private weak var embeddedTerminal: NSView?
-    private let contentInset = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 8)
+    private let contentInset = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 10)
 
     init(pane: TerminalPaneModel, onMouseDown: @escaping () -> Void) {
         self.pane = pane

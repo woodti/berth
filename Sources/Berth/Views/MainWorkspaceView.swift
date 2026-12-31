@@ -9,13 +9,22 @@ struct MainWorkspaceView: View {
             HostSidebarView(store: store)
                 .navigationSplitViewColumnWidth(min: 230, ideal: 265, max: 340)
         } detail: {
-            HSplitView {
-                TerminalWorkspaceArea(store: store)
-                    .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+            switch store.destination {
+            case .workbench:
+                HSplitView {
+                    TerminalWorkspaceArea(store: store)
+                        .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
 
-                if store.isInspectorVisible {
-                    InspectorDrawerView(store: store)
+                    if store.isInspectorVisible {
+                        InspectorDrawerView(store: store)
+                    }
                 }
+            case .keys:
+                KeyVaultView(store: store)
+            case .tunnels:
+                TunnelsCenterView(store: store)
+            case .snippets:
+                SnippetsLibraryView(store: store)
             }
         }
         .toolbar {
@@ -115,6 +124,9 @@ struct MainWorkspaceView: View {
         }
         .sheet(item: $store.pendingDangerConfirm) { req in
             DangerConfirmSheet(request: req)
+        }
+        .sheet(item: $store.pendingHostKeyAlert) { req in
+            HostKeyChangeConfirmSheet(request: req)
         }
     }
 

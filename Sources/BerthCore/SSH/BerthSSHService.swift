@@ -48,6 +48,7 @@ public enum BerthSSHError: LocalizedError, Sendable {
     case unsupportedKeyFormat(String)
     case connectionClosed
     case jumpChainCycle
+    case hostKeyChanged(endpoint: String, expectedFingerprint: String, actualFingerprint: String, actualPublicKey: String)
 
     public var errorDescription: String? {
         switch self {
@@ -55,6 +56,8 @@ public enum BerthSSHError: LocalizedError, Sendable {
         case .unsupportedKeyFormat(let msg): msg
         case .connectionClosed: "SSH 连接已断开"
         case .jumpChainCycle: "检测到跳板机循环引用，请检查主机配置"
+        case .hostKeyChanged(let endpoint, let expected, let actual, _):
+            "主机 \(endpoint) 公钥指纹发生变化！原指纹 \(expected)，新指纹 \(actual)"
         }
     }
 }
@@ -358,21 +361,25 @@ private final class GlueHandler: ChannelDuplexHandler {
     }
 }
 
-/// SSH 连接构建器（支持密码、OpenSSH 私钥、Keychain 托管、Multi-Hop JumpHost）。
+/// SSH 连接构建器（支持密码、OpenSSH 私钥、Keychain 托管、Multi-Hop JumpHost、TOFU 指纹校验）。
 public enum BerthSSHConnector {
     public static func connect(
         spec: ResolvedConnectionSpec,
         jumpSpecs: [ResolvedConnectionSpec] = [],
         secretStore: SecretStoring,
+        database: BerthDatabase? = nil,
         passwordOverride: String? = nil,
-        passphraseOverride: String? = nil
+        passphraseOverride: String? = nil,
+        trustChangedHostKey: Bool = false
     ) async throws -> ActiveSSHConnection {
         if jumpSpecs.isEmpty {
             let settings = try makeSettings(
                 for: spec,
                 secretStore: secretStore,
+                database: database,
                 passwordOverride: passwordOverride,
-                passphraseOverride: passphraseOverride
+                passphraseOverride: passphraseOverride,
+                trustChangedHostKey: trustChangedHostKey
             )
             let client = try await SSHClient.connect(to: settings)
             return ActiveSSHConnection(spec: spec, client: client)
@@ -384,8 +391,10 @@ public enum BerthSSHConnector {
             let firstSettings = try makeSettings(
                 for: jumpSpecs[0],
                 secretStore: secretStore,
+                database: database,
                 passwordOverride: nil,
-                passphraseOverride: nil
+                passphraseOverride: nil,
+                trustChangedHostKey: trustChangedHostKey
             )
             var currentClient = try await SSHClient.connect(to: firstSettings)
             connectedHops.append(currentClient)
@@ -394,8 +403,10 @@ public enum BerthSSHConnector {
                 let hopSettings = try makeSettings(
                     for: hopSpec,
                     secretStore: secretStore,
+                    database: database,
                     passwordOverride: nil,
-                    passphraseOverride: nil
+                    passphraseOverride: nil,
+                    trustChangedHostKey: trustChangedHostKey
                 )
                 currentClient = try await currentClient.jump(to: hopSettings)
                 connectedHops.append(currentClient)
@@ -404,8 +415,10 @@ public enum BerthSSHConnector {
             let targetSettings = try makeSettings(
                 for: spec,
                 secretStore: secretStore,
+                database: database,
                 passwordOverride: passwordOverride,
-                passphraseOverride: passphraseOverride
+                passphraseOverride: passphraseOverride,
+                trustChangedHostKey: trustChangedHostKey
             )
             let finalClient = try await currentClient.jump(to: targetSettings)
             return ActiveSSHConnection(spec: spec, client: finalClient, jumpClients: connectedHops)
@@ -420,23 +433,34 @@ public enum BerthSSHConnector {
     private static func makeSettings(
         for spec: ResolvedConnectionSpec,
         secretStore: SecretStoring,
+        database: BerthDatabase?,
         passwordOverride: String?,
-        passphraseOverride: String?
+        passphraseOverride: String?,
+        trustChangedHostKey: Bool
     ) throws -> SSHClientSettings {
-        // 提前解析并校验凭据是否存在，同时让 @Sendable 闭包按需生成新的 SSHAuthenticationMethod
         let resolvedMaterial = try resolveCredentialMaterial(
             spec: spec,
             secretStore: secretStore,
             passwordOverride: passwordOverride,
             passphraseOverride: passphraseOverride
         )
+        let endpoint = "\(spec.hostname):\(spec.port)"
+        let validator: SSHHostKeyValidator = if let database {
+            .custom(TOFUHostKeyValidator(
+                endpoint: endpoint,
+                database: database,
+                allowReplacement: trustChangedHostKey
+            ))
+        } else {
+            .acceptAnything()
+        }
         var settings = SSHClientSettings(
             host: spec.hostname,
             port: spec.port,
             authenticationMethod: {
                 (try? resolvedMaterial.makeAuthMethod()) ?? .passwordBased(username: spec.username, password: "")
             },
-            hostKeyValidator: .acceptAnything()
+            hostKeyValidator: validator
         )
         settings.connectTimeout = TimeAmount.seconds(15)
         return settings
@@ -528,6 +552,79 @@ public enum BerthSSHConnector {
             return .rsa(username: username, privateKey: key)
         default:
             throw BerthSSHError.unsupportedKeyFormat("当前版本暂不支持 \(keyType.description) 私钥格式，建议使用 Ed25519 或 RSA")
+        }
+    }
+}
+
+/// 基于 TOFU（首次连接信任、指纹变更拦截）的 SSH 主机密钥校验器。
+public final class TOFUHostKeyValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
+    private let endpoint: String
+    private let database: BerthDatabase
+    private let allowReplacement: Bool
+
+    public init(endpoint: String, database: BerthDatabase, allowReplacement: Bool = false) {
+        self.endpoint = endpoint
+        self.database = database
+        self.allowReplacement = allowReplacement
+    }
+
+    public func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+        let openSSHText = String(openSSHPublicKey: hostKey)
+        let fingerprint = SSHKeyManager.fingerprint(fromOpenSSHPublicKey: openSSHText) ?? openSSHText
+
+        do {
+            if let existing = try database.findKnownHost(endpoint: endpoint) {
+                if existing.publicKey == openSSHText || allowReplacement {
+                    var updated = existing
+                    updated.publicKey = openSSHText
+                    updated.fingerprint = fingerprint
+                    updated.lastSeenAt = Date()
+                    try database.upsertKnownHost(updated)
+                    validationCompletePromise.succeed(())
+                } else {
+                    validationCompletePromise.fail(BerthSSHError.hostKeyChanged(
+                        endpoint: endpoint,
+                        expectedFingerprint: existing.fingerprint,
+                        actualFingerprint: fingerprint,
+                        actualPublicKey: openSSHText
+                    ))
+                }
+            } else {
+                let record = KnownHostEntry(
+                    endpoint: endpoint,
+                    publicKey: openSSHText,
+                    fingerprint: fingerprint
+                )
+                try database.upsertKnownHost(record)
+                validationCompletePromise.succeed(())
+            }
+        } catch {
+            validationCompletePromise.fail(error)
+        }
+    }
+}
+
+/// TCP 连通性与往返延迟探测（用于编辑器「测试连接」和卡片连通性检测）。
+public enum SSHReachabilityTester {
+    public static func probeTCP(host: String, port: Int, timeoutSeconds: Int64 = 5) async -> Result<Int, Error> {
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanHost.isEmpty, port > 0, port <= 65535 else {
+            return .failure(BerthSSHError.missingCredential("请输入有效的主机地址与端口"))
+        }
+        let start = ContinuousClock.now
+        let group = MultiThreadedEventLoopGroup.singleton
+        let bootstrap = ClientBootstrap(group: group)
+            .connectTimeout(.seconds(timeoutSeconds))
+            .channelOption(.socketOption(.so_reuseaddr), value: 1)
+
+        do {
+            let channel = try await bootstrap.connect(host: cleanHost, port: port).get()
+            let elapsed = start.duration(to: .now)
+            try? await channel.close().get()
+            let ms = Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
+            return .success(max(1, ms))
+        } catch {
+            return .failure(error)
         }
     }
 }
