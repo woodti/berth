@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/
+*.xcuserdata
+*.xcworkspace
+.env
+*.p8
+*.p12
+*.cer
+DerivedData/

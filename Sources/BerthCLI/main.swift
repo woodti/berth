@@ -1,0 +1,82 @@
+import BerthCore
+import Foundation
+
+@main
+struct BerthCLI {
+    static func main() throws {
+        let args = Array(CommandLine.arguments.dropFirst())
+        let command = args.first ?? "help"
+
+        let db = try BerthDatabase(path: BerthDatabase.defaultDatabasePath())
+        let engine = BerthActionEngine(database: db)
+
+        switch command {
+        case "ls", "list":
+            let hosts = try db.listHosts()
+            let groups = Dictionary(uniqueKeysWithValues: (try db.listGroups()).map { ($0.id, $0) })
+            if args.contains("--json") {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                encoder.dateEncodingStrategy = .iso8601
+                let data = try encoder.encode(hosts)
+                print(String(data: data, encoding: .utf8) ?? "[]")
+            } else if hosts.isEmpty {
+                print("暂无主机，请先用 `berth import-ssh` 导入 ~/.ssh/config 或在泊斯终端内添加。")
+            } else {
+                for host in hosts {
+                    let group = host.groupID.flatMap { groups[$0] }
+                    let resolved = ResolvedConnectionSpec.resolve(host: host, group: group)
+                    print("[\(resolved.environment.displayName)] \(resolved.displayName)  \(resolved.username)@\(resolved.hostname):\(resolved.port)")
+                }
+            }
+
+        case "import-ssh":
+            let parsed = SSHConfigParser.loadDefaultSSHConfig()
+            let count = try engine.importSSHConfig(from: parsed)
+            print("已从 ~/.ssh/config 导入 \(count) 台主机（共解析 \(parsed.count) 条）。")
+
+        case "snippets":
+            let snippets = try db.listSnippets()
+            for s in snippets {
+                print("\(s.trigger.padding(toLength: 10, withPad: " ", startingAt: 0)) \(s.title) -> \(s.command)")
+            }
+
+        case "export":
+            let archive = try db.exportArchive()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(archive)
+            print(String(data: data, encoding: .utf8) ?? "{}")
+
+        case "complete":
+            let query = args.dropFirst().joined(separator: " ")
+            let history = try db.listCommandHistory(hostID: nil)
+            let snippets = try db.listSnippets()
+            let results = CompletionEngine.suggest(line: query, history: history, snippets: snippets)
+            for item in results {
+                print("[\(item.source.badgeText)] \(item.displayText) — \(item.detail)")
+            }
+
+        case "doctor":
+            let hosts = try db.listHosts()
+            let groups = try db.listGroups()
+            let snippets = try db.listSnippets()
+            let sshCount = SSHConfigParser.loadDefaultSSHConfig().count
+            print("Berth 诊断：主机 \(hosts.count) 台 · 分组 \(groups.count) 个 · 片段 \(snippets.count) 条 · ~/.ssh/config 可导入 \(sshCount) 条")
+
+        default:
+            print("""
+            berth - 泊斯终端命令行工具
+
+            用法：
+              berth ls [--json]        列出已保存的主机
+              berth import-ssh         从 ~/.ssh/config 导入主机
+              berth snippets           列出快捷命令片段
+              berth complete <prefix>  预览命令自动补全候选
+              berth export             导出脱敏工作区 JSON（不含密钥与密码）
+              berth doctor             检查数据库与配置状态
+            """)
+        }
+    }
+}
