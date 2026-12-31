@@ -17,6 +17,7 @@ R2_BUCKET="${R2_BUCKET:-woodui-downloads}"
 FEED_OUT="${FEED_OUT:-dist/appcast.xml}"
 DMG="dist/Berth-$VERSION-arm64.dmg"
 URL="https://dl.woodui.com/$R2_PREFIX/$(basename "$DMG")"
+FEED_URL="https://dl.woodui.com/$R2_PREFIX/appcast.xml"
 SIGN_UPDATE="$(find .build/artifacts -path '*/bin/sign_update' | head -1)"
 
 [[ -f "$DMG" ]] || { echo "找不到 $DMG，请先执行 VERSION=$VERSION NOTARIZE=1 ./scripts/build-dmg.sh" >&2; exit 1; }
@@ -66,5 +67,8 @@ open(sys.argv[1], "w", encoding="utf-8").write(f"""<?xml version="1.0" encoding=
 """)
 PY
 
-echo "已上传 R2：$URL"
-echo "已生成 Appcast：$FEED_OUT"
+cf r2 objects put "$R2_PREFIX/appcast.xml" --bucket-name "$R2_BUCKET" \
+    --content-type application/xml --file "$FEED_OUT" >/dev/null
+
+echo "已上传 R2 DMG：$URL"
+echo "已上传 R2 Appcast：$FEED_URL"

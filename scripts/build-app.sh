@@ -56,7 +56,7 @@ for f in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do
     fi
 done
 
-FEED_URL="${FEED_URL:-https://woodui.com/berth/appcast.xml}"
+FEED_URL="${FEED_URL:-https://dl.woodui.com/berth/appcast.xml}"
 if [[ -z "${UPDATE_PUBLIC_KEY:-}" && -f Resources/update-public-key.txt ]]; then
     UPDATE_PUBLIC_KEY="$(tr -d '[:space:]' < Resources/update-public-key.txt)"
 fi
