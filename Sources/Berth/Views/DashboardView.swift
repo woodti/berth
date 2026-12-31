@@ -7,7 +7,7 @@ struct DashboardView: View {
     @State private var quickInput = ""
 
     private let columns = [
-        GridItem(.adaptive(minimum: 270, maximum: 360), spacing: 14)
+        GridItem(.adaptive(minimum: 250, maximum: 360), spacing: 12)
     ]
 
     private var cardSurface: Color {
@@ -26,7 +26,7 @@ struct DashboardView: View {
                 hostsSection
                 lowerSplitSection
             }
-            .padding(24)
+            .padding(20)
             .frame(maxWidth: 1140, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -48,8 +48,9 @@ struct DashboardView: View {
                     Text("纯 Swift 原生 SSH 工作台 · 4 层智能补全 · 同会话 SFTP 与端口转发")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 10)
                 HStack(spacing: 8) {
                     Button {
                         store.openLocalShellTab()
@@ -65,6 +66,8 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                .fixedSize()
+                .layoutPriority(1)
             }
 
             HStack(spacing: 10) {
@@ -167,6 +170,9 @@ struct DashboardView: View {
                     Text("点击「连接」或双击卡片立即连入")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(-1)
                 }
             }
 
@@ -278,7 +284,9 @@ struct DashboardView: View {
                                 .background(Color.accentColor.opacity(0.14), in: Capsule())
                                 .foregroundStyle(.tint)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(snippet.title).font(.callout.weight(.medium))
+                                Text(snippet.title)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
                                 Text(snippet.command)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)

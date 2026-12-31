@@ -7,13 +7,13 @@ struct MainWorkspaceView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: visibilityBinding) {
             HostSidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 230, ideal: 265, max: 340)
+                .navigationSplitViewColumnWidth(min: 205, ideal: 245, max: 320)
         } detail: {
             switch store.destination {
             case .workbench:
                 HSplitView {
                     TerminalWorkspaceArea(store: store)
-                        .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
 
                     if store.isInspectorVisible {
                         InspectorDrawerView(store: store)

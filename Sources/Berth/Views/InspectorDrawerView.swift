@@ -37,7 +37,7 @@ struct InspectorDrawerView: View {
                 monitorPanel
             }
         }
-        .frame(minWidth: 300, idealWidth: 335, maxWidth: 420)
+        .frame(minWidth: 255, idealWidth: 310, maxWidth: 400)
         .background(.ultraThinMaterial)
         .alert("新建远端目录", isPresented: $newFolderPrompt) {
             TextField("目录名称", text: $newFolderName)
